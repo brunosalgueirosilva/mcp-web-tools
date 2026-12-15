@@ -18,8 +18,14 @@ const sessions = [];
 const requests = [];
 const attempts = new Map();
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+// A dry-run publish also runs this check. Its nested pack/install must write the temporary files.
 const npmRun = (args, cwd) =>
-  execFileSync(npm, args, { cwd, encoding: "utf8", timeout: 60_000, stdio: ["ignore", "pipe", "pipe"] });
+  execFileSync(npm, [...args, "--dry-run=false"], {
+    cwd,
+    encoding: "utf8",
+    timeout: 60_000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
 const text = (result) =>
   result.content
     .filter((part) => part.type === "text")

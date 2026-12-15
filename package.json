@@ -6,7 +6,7 @@
   "type": "module",
   "main": "build/index.js",
   "bin": {
-    "mcp-web-tools": "./build/index.js"
+    "mcp-web-tools": "build/index.js"
   },
   "files": [
     "build",
