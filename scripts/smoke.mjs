@@ -49,7 +49,7 @@ const fixture = http.createServer(async (req, res) => {
     for await (const chunk of req) body += chunk;
     const data = body ? JSON.parse(body) : {};
     const url = new URL(req.url, "http://localhost");
-    requests.push({ path: url.pathname, data });
+    requests.push({ path: url.pathname, data, authorization: req.headers.authorization });
     const send = (status, payload) => {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(payload));
@@ -57,6 +57,14 @@ const fixture = http.createServer(async (req, res) => {
     if (url.pathname === "/search") {
       return send(200, {
         results: [{ title: "Fixture", url: "https://example.com/source", content: "Search evidence" }],
+      });
+    }
+    if (url.pathname === "/v2/search") {
+      return send(200, {
+        success: true,
+        data: {
+          web: [{ title: "Fixture", url: "https://example.com/source", description: "Keyless search evidence" }],
+        },
       });
     }
     if (url.pathname === "/v2/scrape") {
@@ -107,11 +115,6 @@ async function connect(origin, overrides = {}) {
     stderr: "pipe",
     env: {
       WEBTOOLS_TEST_ORIGIN: origin,
-      WEBTOOLS_SEARCH_PROVIDER: "searxng",
-      SEARXNG_URL: origin,
-      WEBTOOLS_EXTRACT_PROVIDER: "firecrawl",
-      FIRECRAWL_URL: origin,
-      WEBTOOLS_DEBUG: "1",
       ...overrides,
     },
   });
@@ -189,7 +192,21 @@ try {
   fixture.listen(0, "127.0.0.1");
   await once(fixture, "listening");
   const origin = `http://127.0.0.1:${fixture.address().port}`;
-  const session = await connect(origin);
+  const keyless = await connect(origin);
+  const found = await call(keyless.client, "web_search", { query: "fixture", maxResults: 1 });
+  assert.match(text(found), /Keyless search evidence/);
+  const source = text(found).match(/https:\/\/example\.com\/source/)?.[0];
+  assert.ok(source, "Search should return a source URL");
+  assert.match(text(await call(keyless.client, "web_read", { urls: [source] })), /Fixture page/);
+  assert.deepEqual(
+    requests.slice(0, 2).map(({ path, authorization }) => [path, authorization]),
+    [
+      ["/v2/search", undefined],
+      ["/v2/scrape", undefined],
+    ],
+  );
+
+  const session = await connect(origin, { SEARXNG_URL: origin, FIRECRAWL_URL: origin, WEBTOOLS_DEBUG: "1" });
   const inventory = (await session.client.listTools()).tools;
   assert.deepEqual(inventory.map((tool) => tool.name).sort(), [
     "credit_balance",
@@ -219,7 +236,6 @@ try {
   assert.match(truncated, /\[truncated: showing 20000 of 30000 characters\]/);
   const tavily = await connect(origin, {
     WEBTOOLS_SEARCH_PROVIDER: "tavily",
-    WEBTOOLS_EXTRACT_PROVIDER: "tavily",
     TAVILY_API_KEY: "fixture-not-a-real-key",
   });
   assert.match(text(await call(tavily.client, "web_search", { query: "fixture" })), /1250ms/);
@@ -269,7 +285,7 @@ try {
   }
   assert.match(session.stderr(), /cache hit/);
   console.log(
-    `Package smoke passed: ${pack.files.length} files; installed bin, schemas, calls, cache recovery, Tavily mapping, disabled read, signals and stdio verified with local fixtures.`,
+    `Package smoke passed: ${pack.files.length} files; installed bin, keyless search/read, schemas, cache recovery, Tavily mapping, disabled read, signals and stdio verified with local fixtures.`,
   );
 } finally {
   await Promise.all(sessions.map((session) => session.client.close()));
